@@ -155,7 +155,7 @@ export function usePhotoLibrary() {
     [addOne]
   )
 
-  /** Importa una lista de URLs remotas (Google Photos u otras). */
+  /** Importa una lista de URLs remotas. */
   const addUrls = useCallback(
     async (urls, { corsProxy = '', origin = 'url' } = {}) => {
       const errors = []

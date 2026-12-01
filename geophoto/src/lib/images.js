@@ -148,7 +148,7 @@ export function blobToDataUrl(blob) {
 
 /**
  * Convierte un archivo/blob en un registro completo de foto.
- * `origin` describe la procedencia ('upload' | 'google-photos' | 'url').
+ * `origin` describe la procedencia ('upload' | 'url' | 'linked').
  */
 /**
  * Completa con `fallback` (p. ej. el sidecar JSON de Google Takeout) solo los

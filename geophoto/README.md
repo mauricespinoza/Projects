@@ -27,17 +27,13 @@ salvo que tú las exportes.
 - **Desde el PC**: arrastrar y soltar en cualquier parte de la ventana, selector de
   archivos o carpeta completa. Al importar se lee el EXIF: GPS (lat/lon/altitud), rumbo
   de cámara (`GPSImgDirection`), focal equivalente a 35 mm, fecha, cámara y orientación.
-- **Archivos `.zip`** (la vía recomendada para Google Photos): se descomprimen en el
+- **Archivos `.zip`** (la vía para traer fotos de Google Photos): se descomprimen en el
   navegador y se importan todas sus imágenes. Si el `.zip` viene de Google Photos o de
   Google Takeout, se leen además los **sidecar JSON** que Google incluye junto a cada foto
   (`IMG_1234.jpg.json` o `IMG_1234.jpg.supplemental-metadata.json`) para recuperar las
   coordenadas y la fecha **aunque el JPEG venga sin EXIF**, que es lo habitual al
   descargar desde la web. El EXIF de la foto siempre tiene prioridad sobre el sidecar;
   las posiciones `0,0` que Google escribe cuando no conoce la ubicación se descartan.
-- **Google Photos**: pegando el enlace de un álbum compartido. Google Photos no envía
-  cabeceras CORS, así que el navegador no puede leer el álbum por sí solo; hay que
-  configurar un **proxy CORS** en Ajustes (`https://mi-proxy/?url={url}`). Las imágenes se
-  piden con el sufijo `=d` para obtener el original con su EXIF.
 - **URLs sueltas**: pegar una lista de URLs de imágenes (una por línea).
 - **StraboSpot y otros archivos vinculados** (pestaña «StraboSpot / archivo», o soltando el
   archivo en la ventana): archivos de texto que *referencian* fotos. Se descarga cada
@@ -166,23 +162,18 @@ un sitio distinto para esta.
 | Ajuste | Para qué |
 | --- | --- |
 | Google Maps API key | Activa Google Maps. Se guarda solo en este navegador; conviene restringirla por dominio |
-| Proxy CORS | Necesario para leer álbumes de Google Photos y descargar sus imágenes |
+| Proxy CORS | Para descargar imágenes de servidores que no permiten CORS (StraboSpot, URLs) |
 | Puntos de la rosa de los vientos | 8, 16 o 32 rumbos |
 | Campo de visión por defecto | Se usa cuando el EXIF no trae la focal |
 
 ## Limitaciones conocidas
 
-- Google Photos no permite lectura directa desde el navegador (CORS); requiere proxy. La
-  lectura del álbum compartido depende del HTML de la página de Google (no es una API
-  oficial) y puede romperse si Google lo cambia; en álbumes grandes la página inicial puede
-  no incluir todas las fotos. Desde el 31 de marzo de 2025 Google retiró los permisos de la
-  Library API para leer la biblioteca y los álbumes compartidos; la alternativa oficial
-  (Picker API) exige OAuth y que el usuario elija las fotos en cada sesión, y sus
-  descargas requieren un token que lh3.googleusercontent.com no acepta desde el navegador
-  (haría falta un backend), además de no entregar la ubicación.
-  Además, las imágenes servidas por Google Photos suelen venir sin GPS salvo que se pidan
-  como original (`=d`) y el álbum lo permita. **Por eso la vía recomendada es descargar el
-  álbum y soltar el `.zip`**, que conserva los originales y sus sidecar JSON.
+- No hay conexión directa con Google Photos: se retiró porque no era fiable. Google no
+  permite leer álbumes desde el navegador (CORS), la página del álbum compartido no es una
+  API oficial, y desde el 31 de marzo de 2025 la Library API ya no da acceso a la
+  biblioteca ni a los álbumes compartidos; la alternativa oficial (Picker API) requiere un
+  backend y no entrega la ubicación. **Descarga las fotos y suelta el `.zip`**, que conserva
+  los originales y los sidecar JSON con las coordenadas.
 - Las imágenes de StraboSpot de proyectos privados requieren sesión iniciada; si el servidor
   responde 401/403 o no permite CORS, usa el KMZ exportado (trae las fotos dentro) o un proxy.
 - El `.zip` se descomprime en memoria: archivos de varios GB pueden agotar la memoria de

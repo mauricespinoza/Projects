@@ -1,6 +1,13 @@
 import { useRef, useState } from 'react'
 import { AlertTriangle, FileArchive, FileText, FolderUp, Link2, Loader2, Upload } from 'lucide-react'
-import { isGooglePhotosUrl, listAlbumPhotos, parsePastedUrls, toOriginalUrl } from '../lib/googlePhotos'
+
+/** Separa un texto pegado en URLs individuales. */
+function parsePastedUrls(text) {
+  return (text || '')
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\//i.test(s))
+}
 
 export default function ImportPanel({ onFiles, onUrls, corsProxy, progress, onOpenSettings }) {
   const fileRef = useRef(null)
@@ -8,7 +15,6 @@ export default function ImportPanel({ onFiles, onUrls, corsProxy, progress, onOp
   const folderRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const [tab, setTab] = useState('local')
-  const [albumUrl, setAlbumUrl] = useState('')
   const [pasted, setPasted] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
@@ -37,30 +43,8 @@ export default function ImportPanel({ onFiles, onUrls, corsProxy, progress, onOp
     if (e.dataTransfer.files?.length) runImport(e.dataTransfer.files)
   }
 
-  const importAlbum = async () => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const urls = await listAlbumPhotos(albumUrl, { corsProxy })
-      const originals = urls.map((u) => toOriginalUrl(u, 'd'))
-      setMsg({ kind: 'info', text: `${originals.length} fotos encontradas. Descargando…` })
-      const { added, errors } = await onUrls(originals, { origin: 'google-photos' })
-      setMsg({
-        kind: errors.length ? 'warn' : 'ok',
-        text: `${added.length} importadas${errors.length ? `, ${errors.length} con error` : ''}.`,
-        detail: errors.slice(0, 4).join('\n'),
-      })
-    } catch (err) {
-      setMsg({ kind: 'error', text: err.message })
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const importPasted = async () => {
-    const urls = parsePastedUrls(pasted).map((u) =>
-      /googleusercontent\.com/.test(u) ? toOriginalUrl(u, 'd') : u
-    )
+    const urls = parsePastedUrls(pasted)
     if (!urls.length) {
       setMsg({ kind: 'error', text: 'No se detectaron URLs válidas.' })
       return
@@ -84,7 +68,6 @@ export default function ImportPanel({ onFiles, onUrls, corsProxy, progress, onOp
       <div className="mb-3 flex flex-wrap gap-1 text-xs">
         {[
           ['local', 'Desde el PC'],
-          ['google', 'Google Photos'],
           ['linked', 'StraboSpot / archivo'],
           ['urls', 'URLs'],
         ].map(([id, label]) => (
@@ -129,10 +112,9 @@ export default function ImportPanel({ onFiles, onUrls, corsProxy, progress, onOp
           <div className="flex items-start gap-2 rounded-md border border-sky-800/60 bg-sky-950/40 p-2 text-left text-[11px] leading-relaxed text-sky-200">
             <FileArchive size={14} className="mt-0.5 shrink-0" />
             <div>
-              <b>Álbum de Google Photos:</b> ábrelo en la web, selecciona las fotos y descárgalas —
-              te llega un <code>.zip</code> que puedes soltar aquí tal cual. Si las fotos vienen sin
-              EXIF, se leen las coordenadas del <code>.json</code> que Google incluye junto a cada
-              una.
+              <b>Fotos descargadas de Google Photos o Takeout:</b> suelta el <code>.zip</code> aquí tal
+              cual. Si las fotos vienen sin EXIF, se leen las coordenadas del <code>.json</code> que
+              Google incluye junto a cada una.
             </div>
           </div>
           <input
@@ -158,50 +140,6 @@ export default function ImportPanel({ onFiles, onUrls, corsProxy, progress, onOp
               e.target.value = ''
             }}
           />
-        </div>
-      )}
-
-      {tab === 'google' && (
-        <div className="space-y-2">
-          <label className="label">Enlace del álbum compartido</label>
-          <div className="flex gap-2">
-            <input
-              className="input"
-              placeholder="https://photos.app.goo.gl/…"
-              value={albumUrl}
-              onChange={(e) => setAlbumUrl(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-primary shrink-0"
-              disabled={busy || !isGooglePhotosUrl(albumUrl)}
-              onClick={importAlbum}
-            >
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
-              Importar
-            </button>
-          </div>
-          <div className="flex items-start gap-2 rounded-md border border-amber-700/50 bg-amber-950/40 p-2 text-[11px] leading-relaxed text-amber-200">
-            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-            <div>
-              Google Photos no envía cabeceras CORS, así que el navegador no puede leer el álbum
-              directamente. Aunque funcione con un <b>proxy CORS</b> (configurable en Ajustes),
-              Google suele servir las imágenes <b>sin EXIF</b>, por lo que se pierde el GPS.
-              <div className="mt-1.5 border-t border-amber-700/40 pt-1.5">
-                <b>Camino recomendado:</b> descarga el álbum desde Google Photos y suelta el{' '}
-                <code>.zip</code> en la pestaña «Desde el PC». Conserva los originales con su EXIF y
-                recupera las coordenadas del <code>.json</code> de Google si hiciera falta.
-                <button type="button" className="btn btn-ghost ml-1 py-0" onClick={() => setTab('local')}>
-                  Ir ahí
-                </button>
-              </div>
-              {!corsProxy && (
-                <button type="button" className="btn btn-ghost mt-1 py-0" onClick={onOpenSettings}>
-                  Configurar proxy igualmente
-                </button>
-              )}
-            </div>
-          </div>
         </div>
       )}
 
@@ -253,13 +191,13 @@ export default function ImportPanel({ onFiles, onUrls, corsProxy, progress, onOp
           <label className="label">Una URL por línea</label>
           <textarea
             className="input h-24 resize-y font-mono"
-            placeholder={'https://lh3.googleusercontent.com/…\nhttps://ejemplo.com/foto.jpg'}
+            placeholder={'https://ejemplo.com/foto1.jpg\nhttps://ejemplo.com/foto2.jpg'}
             value={pasted}
             onChange={(e) => setPasted(e.target.value)}
           />
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] text-slate-500">
-              Las URLs de Google Photos se piden con sufijo <code>=d</code> para conservar el EXIF.
+              Si el servidor bloquea la descarga (CORS), configura un proxy en Ajustes.
             </p>
             <button type="button" className="btn btn-primary" disabled={busy} onClick={importPasted}>
               {busy ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
