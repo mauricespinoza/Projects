@@ -15,6 +15,7 @@ import {
   Pencil,
   Redo2,
   Save,
+  SlidersHorizontal,
   Spline,
   Square,
   Type,
@@ -26,6 +27,7 @@ import StylePanel from './StylePanel'
 import LayersPanel from './LayersPanel'
 import CompassPanel from './CompassPanel'
 import ExportPanel from './ExportPanel'
+import AdjustPanel from './AdjustPanel'
 import {
   addShape,
   emptyDoc,
@@ -36,6 +38,22 @@ import {
 } from './useEditorDoc'
 import { buildSvgDocument, defaultStyle, shapeId, translateShape } from '../../lib/vector'
 import { blobToDataUrl, canvasToBlob, decodeOriented } from '../../lib/images'
+import {
+  adjustKey,
+  autoAdjust,
+  histogram as lumHistogram,
+  isIdentity,
+  normalizeAdjust,
+  renderAdjusted,
+} from '../../lib/adjust'
+
+// Lado mayor de la vista previa rápida mientras se mueven los deslizadores.
+const PREVIEW_SIDE = 1600
+
+function canvasHistogram(canvas) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  return lumHistogram(ctx.getImageData(0, 0, canvas.width, canvas.height).data)
+}
 
 const TOOLS = [
   { id: 'select', icon: MousePointer2, label: 'Seleccionar', key: 'V' },
@@ -52,6 +70,7 @@ const TOOLS = [
 ]
 
 const TABS = [
+  { id: 'image', label: 'Imagen', icon: SlidersHorizontal },
   { id: 'style', label: 'Estilo', icon: Palette },
   { id: 'layers', label: 'Objetos', icon: Layers },
   { id: 'compass', label: 'Rumbo', icon: Compass },
@@ -69,23 +88,38 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
   const [tab, setTab] = useState('style')
   const [currentStyle, setCurrentStyle] = useState(() => photo.annotations?.lastStyle || defaultStyle())
   const [saving, setSaving] = useState(false)
-  const dataUrlRef = useRef(null)
+  const dataUrlRef = useRef(null) // { key, url }
   const decodedRef = useRef(null)
+  const origCanvasRef = useRef(null) // original a resolución completa (orientación aplicada)
+  const previewSrcRef = useRef(null) // original reducido para la vista previa
+  const fullCacheRef = useRef(null) // { key, promise } del render ajustado a resolución completa
+  const adjUrlRef = useRef(null)
+  const [adjUrl, setAdjUrlState] = useState(null)
+  const [histogram, setHistogram] = useState(null)
+  const [adjBusy, setAdjBusy] = useState(false)
+  const [comparing, setComparing] = useState(false)
 
   const { doc, snapshot, update, commit, undo, redo, canUndo, canRedo } = useEditorDoc(
     photo.annotations?.shapes
       ? {
           shapes: photo.annotations.shapes,
           compass: { ...emptyDoc().compass, ...photo.annotations.compass },
+          adjust: normalizeAdjust(photo.annotations.adjust),
         }
-      : emptyDoc({
-          compass: {
-            bearing: Number.isFinite(photo.bearing) ? photo.bearing : 0,
-            fov: Number.isFinite(photo.fov) ? photo.fov : settings.defaultFov,
-            points: settings.compassPoints,
-          },
-        })
+      : {
+          ...emptyDoc({
+            compass: {
+              bearing: Number.isFinite(photo.bearing) ? photo.bearing : 0,
+              fov: Number.isFinite(photo.fov) ? photo.fov : settings.defaultFov,
+              points: settings.compassPoints,
+            },
+          }),
+          adjust: normalizeAdjust(photo.annotations?.adjust),
+        }
   )
+  const adjust = doc.adjust || normalizeAdjust(null)
+  const adjustRef = useRef(adjust)
+  adjustRef.current = adjust
 
   // Carga de la imagen a resolución nativa.
   useEffect(() => {
@@ -104,6 +138,15 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
         canvas.height = decoded.height
         canvas.getContext('2d').drawImage(decoded.source, 0, 0)
         decoded.close?.()
+        origCanvasRef.current = canvas
+        const k = Math.min(1, PREVIEW_SIDE / Math.max(canvas.width, canvas.height))
+        const small = document.createElement('canvas')
+        small.width = Math.max(1, Math.round(canvas.width * k))
+        small.height = Math.max(1, Math.round(canvas.height * k))
+        const sctx = small.getContext('2d', { willReadFrequently: true })
+        sctx.imageSmoothingQuality = 'high'
+        sctx.drawImage(canvas, 0, 0, small.width, small.height)
+        previewSrcRef.current = small
         const normalized = await canvasToBlob(canvas, 'image/jpeg', 0.95)
         decodedRef.current = normalized
         url = URL.createObjectURL(normalized)
@@ -124,6 +167,85 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
     () => doc.shapes.filter((s) => selection.includes(s.id)),
     [doc.shapes, selection]
   )
+
+  // --- Ajustes de imagen -------------------------------------------------------
+
+  const setAdjUrl = useCallback((url) => {
+    if (adjUrlRef.current) URL.revokeObjectURL(adjUrlRef.current)
+    adjUrlRef.current = url
+    setAdjUrlState(url)
+  }, [])
+
+  useEffect(() => () => {
+    if (adjUrlRef.current) URL.revokeObjectURL(adjUrlRef.current)
+  }, [])
+
+  /** Foto con los ajustes actuales a resolución completa (JPEG), cacheada por ajuste. */
+  const getAdjustedBlob = useCallback(async () => {
+    const adj = adjustRef.current
+    if (isIdentity(adj) || !origCanvasRef.current) return decodedRef.current
+    const key = adjustKey(adj)
+    if (fullCacheRef.current?.key !== key) {
+      const promise = renderAdjusted(origCanvasRef.current, adj).then((c) =>
+        canvasToBlob(c, 'image/jpeg', 0.95)
+      )
+      fullCacheRef.current = { key, promise }
+      promise.catch(() => {
+        if (fullCacheRef.current?.key === key) fullCacheRef.current = null
+      })
+    }
+    return fullCacheRef.current.promise
+  }, [])
+
+  // Vista previa rápida (reducida) y, en reposo, render a resolución completa.
+  const adjKey = adjustKey(adjust)
+  useEffect(() => {
+    if (!imageUrl || !previewSrcRef.current) return undefined
+    let cancelled = false
+    let fullTimer = null
+    if (isIdentity(adjustRef.current)) {
+      setAdjUrl(null)
+      setAdjBusy(false)
+      setHistogram(canvasHistogram(previewSrcRef.current))
+      return undefined
+    }
+    setAdjBusy(true)
+    const previewTimer = setTimeout(async () => {
+      try {
+        const c = await renderAdjusted(previewSrcRef.current, adjustRef.current, { fullWidth: size.width })
+        if (cancelled) return
+        setHistogram(canvasHistogram(c))
+        const blob = await canvasToBlob(c, 'image/jpeg', 0.9)
+        if (cancelled) return
+        setAdjUrl(URL.createObjectURL(blob))
+        fullTimer = setTimeout(async () => {
+          try {
+            const full = await getAdjustedBlob()
+            if (!cancelled && full) setAdjUrl(URL.createObjectURL(full))
+          } finally {
+            if (!cancelled) setAdjBusy(false)
+          }
+        }, 700)
+      } catch (err) {
+        console.warn('No se pudieron aplicar los ajustes:', err)
+        if (!cancelled) setAdjBusy(false)
+      }
+    }, 30)
+    return () => {
+      cancelled = true
+      clearTimeout(previewTimer)
+      clearTimeout(fullTimer)
+    }
+  }, [adjKey, imageUrl, size.width, setAdjUrl, getAdjustedBlob])
+
+  const setAdjust = useCallback((next) => update((d) => ({ ...d, adjust: next })), [update])
+  const commitAdjust = useCallback((next) => commit((d) => ({ ...d, adjust: next })), [commit])
+  const runAuto = useCallback(() => {
+    const src = previewSrcRef.current
+    if (!src) return
+    const data = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height).data
+    commitAdjust(autoAdjust(data))
+  }, [commitAdjust])
 
   // --- Acciones ---------------------------------------------------------------
 
@@ -234,11 +356,14 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
   // --- Construcción del SVG ----------------------------------------------------
 
   const getDataUrl = useCallback(async () => {
-    if (dataUrlRef.current) return dataUrlRef.current
     if (!decodedRef.current) return null
-    dataUrlRef.current = await blobToDataUrl(decodedRef.current)
-    return dataUrlRef.current
-  }, [])
+    const key = isIdentity(adjustRef.current) ? 'orig' : adjustKey(adjustRef.current)
+    if (dataUrlRef.current?.key === key) return dataUrlRef.current.url
+    const blob = await getAdjustedBlob()
+    const url = await blobToDataUrl(blob)
+    dataUrlRef.current = { key, url }
+    return url
+  }, [getAdjustedBlob])
 
   const buildSvg = useCallback(
     async ({ includeImage = true, background = null } = {}) => {
@@ -253,7 +378,9 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
         background,
       })
     },
-    [doc.shapes, doc.compass, getDataUrl, size]
+    // adjKey: el SVG cambia cuando cambian los ajustes de la foto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc.shapes, doc.compass, getDataUrl, size, adjKey]
   )
 
   const persist = useCallback(async () => {
@@ -262,13 +389,14 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
       await onSaveAnnotations(photo.id, {
         shapes: doc.shapes,
         compass: doc.compass,
+        adjust: isIdentity(adjust) ? null : adjust,
         lastStyle: currentStyle,
         updatedAt: new Date().toISOString(),
       })
     } finally {
       setSaving(false)
     }
-  }, [doc, currentStyle, onSaveAnnotations, photo.id])
+  }, [doc, adjust, currentStyle, onSaveAnnotations, photo.id])
 
   const closeAndSave = useCallback(async () => {
     await persist()
@@ -342,7 +470,7 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
           )}
           {!loading && !error && (
             <Canvas
-              imageUrl={imageUrl}
+              imageUrl={comparing ? imageUrl : adjUrl || imageUrl}
               width={size.width}
               height={size.height}
               doc={doc}
@@ -369,7 +497,7 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
         </main>
 
         {/* Inspector */}
-        <aside className="flex w-72 flex-col border-l border-ink-600 bg-ink-800">
+        <aside className="flex w-80 flex-col border-l border-ink-600 bg-ink-800">
           <div className="flex border-b border-ink-600">
             {TABS.map((t) => {
               const Icon = t.icon
@@ -388,6 +516,19 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
             })}
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
+            {tab === 'image' && (
+              <AdjustPanel
+                adjust={adjust}
+                onBegin={snapshot}
+                onChange={setAdjust}
+                onCommit={commitAdjust}
+                onAuto={runAuto}
+                histogram={histogram}
+                busy={adjBusy}
+                comparing={comparing}
+                onCompare={setComparing}
+              />
+            )}
             {tab === 'style' && (
               <StylePanel
                 style={selectedShapes.length === 1 ? selectedShapes[0].style : currentStyle}
