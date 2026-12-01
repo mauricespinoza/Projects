@@ -1,34 +1,91 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { boundsOf } from '../lib/geo'
 
 // Capas equivalentes a los tipos de vista de Google Maps, sin necesidad de API key.
+// `maxNativeZoom` es el último nivel con teselas reales; por encima Leaflet escala
+// las del último nivel en vez de dejar el mapa en blanco (pasaba al acercar mucho o
+// al cambiar a una capa con menos niveles que el zoom actual).
+const MAP_MAX_ZOOM = 21
+const ESRI_IMAGERY =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+const OSM = {
+  url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  attribution: '© OpenStreetMap',
+  maxNativeZoom: 19,
+}
 const LAYERS = {
-  roadmap: {
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '© OpenStreetMap',
-    maxZoom: 19,
-  },
+  roadmap: { ...OSM },
   satellite: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    url: ESRI_IMAGERY,
     attribution: '© Esri, Maxar, Earthstar Geographics',
-    maxZoom: 19,
+    maxNativeZoom: 18,
+    fallback: OSM,
   },
   hybrid: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    url: ESRI_IMAGERY,
     attribution: '© Esri, Maxar, Earthstar Geographics',
-    maxZoom: 19,
+    maxNativeZoom: 18,
+    fallback: OSM,
     labels:
       'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
   },
   terrain: {
     url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    subdomains: 'abc',
     attribution: '© OpenTopoMap, © OpenStreetMap',
-    maxZoom: 17,
+    maxNativeZoom: 17,
+    fallback: {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+      attribution: '© Esri',
+      maxNativeZoom: 19,
+    },
   },
 }
 
+// Tesela transparente para los fallos definitivos (evita el icono de imagen rota).
+const BLANK_TILE =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+
+/**
+ * Capa de teselas que reintenta las que fallan (cortes de red, 429/503 del
+ * servidor) y, si fallan demasiadas, avisa para cambiar a la capa de respaldo.
+ */
+function makeTileLayer(cfg, { onTooManyErrors, pane } = {}) {
+  const layer = L.tileLayer(cfg.url, {
+    attribution: cfg.attribution,
+    subdomains: cfg.subdomains || 'abc',
+    maxNativeZoom: cfg.maxNativeZoom,
+    maxZoom: MAP_MAX_ZOOM,
+    minZoom: 0,
+    keepBuffer: 4,
+    updateWhenZooming: false,
+    errorTileUrl: BLANK_TILE,
+    ...(pane ? { pane } : {}),
+  })
+  let errors = 0
+  let loaded = 0
+  layer.on('tileerror', (ev) => {
+    const img = ev.tile
+    const tries = Number(img.dataset.retry || 0)
+    if (tries < 2 && ev.coords) {
+      img.dataset.retry = String(tries + 1)
+      const src = layer.getTileUrl(ev.coords)
+      setTimeout(() => {
+        // La tesela puede haberse descartado mientras tanto (zoom/pan).
+        if (img.isConnected) img.src = `${src}${src.includes('?') ? '&' : '?'}r=${tries + 1}`
+      }, 400 * (tries + 1))
+      return
+    }
+    errors += 1
+    if (errors >= 12 && errors > loaded) onTooManyErrors?.()
+  })
+  layer.on('tileload', (ev) => {
+    if (ev.tile?.getAttribute('src') !== BLANK_TILE) loaded += 1
+  })
+  return layer
+}
 function markerIcon(index, { active, selected }) {
   const bg = active ? '#f59e0b' : selected ? '#38bdf8' : '#e2e8f0'
   const size = active ? 30 : selected ? 26 : 22
@@ -56,55 +113,96 @@ export default function LeafletMapView({
 }) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
-  const layerRef = useRef(null)
-  const labelLayerRef = useRef(null)
+  const [map, setMap] = useState(null)
   const markersRef = useRef(new Map())
   const fittedRef = useRef(false)
-  const placingRef = useRef(placingId)
-  placingRef.current = placingId
+  const [fallbackFor, setFallbackFor] = useState(null)
+
+  // Los callbacks se leen desde refs: si fueran dependencias de los efectos, cada
+  // render del padre con una función nueva destruiría y recrearía el mapa (y con
+  // él se perdía la capa base, que solo se añadía al cambiar de tipo de mapa).
+  const cbRef = useRef({ onSelect, onMove, onPlace, placingId })
+  cbRef.current = { onSelect, onMove, onPlace, placingId }
+  const photosRef = useRef(photos)
+  photosRef.current = photos
 
   useEffect(() => {
-    if (mapRef.current || !containerRef.current) return undefined
-    const map = L.map(containerRef.current, {
+    if (!containerRef.current) return undefined
+    const m = L.map(containerRef.current, {
       zoomControl: false,
       attributionControl: true,
+      maxZoom: MAP_MAX_ZOOM,
+      minZoom: 2,
+      worldCopyJump: true,
     }).setView([-33.45, -70.66], 4)
     // Abajo a la derecha, como en Google Maps, para no chocar con el selector de capas.
-    L.control.zoom({ position: 'bottomright' }).addTo(map)
-    mapRef.current = map
-    map.on('click', (ev) => {
-      if (placingRef.current) onPlace?.(placingRef.current, ev.latlng.lat, ev.latlng.lng)
+    L.control.zoom({ position: 'bottomright' }).addTo(m)
+    m.createPane('labels')
+    m.getPane('labels').style.zIndex = 350
+    m.getPane('labels').style.pointerEvents = 'none'
+    m.on('click', (ev) => {
+      const { placingId: pid, onPlace: place } = cbRef.current
+      if (pid) place?.(pid, ev.latlng.lat, ev.latlng.lng)
     })
+    mapRef.current = m
+    setMap(m)
+
+    // El contenedor cambia de tamaño (paneles, ventana, modales): sin
+    // invalidateSize Leaflet deja zonas grises sin teselas.
+    let raf = 0
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => {
+        if (mapRef.current === m) m.invalidateSize({ pan: false })
+      })
+    })
+    ro.observe(containerRef.current)
+    // Al volver a la pestaña se fuerza un repintado de las teselas pendientes.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && mapRef.current === m) {
+        m.invalidateSize({ pan: false })
+        m.eachLayer((l) => l instanceof L.TileLayer && l.redraw?.())
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
     return () => {
       // Se limpian las referencias antes de destruir el mapa: si quedan marcadores
       // de una instancia anterior (React StrictMode remonta los efectos), Leaflet
       // falla al reposicionarlos sobre un mapa ya eliminado.
+      ro.disconnect()
+      cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVisible)
       markersRef.current.clear()
-      layerRef.current = null
-      labelLayerRef.current = null
       fittedRef.current = false
-      map.remove()
       mapRef.current = null
+      setMap(null)
+      m.remove()
     }
-  }, [onPlace])
+  }, [])
 
+  // Capa base: depende del mapa *y* del tipo, así se vuelve a añadir siempre que
+  // haya una instancia nueva.
   useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const cfg = LAYERS[mapType] || LAYERS.satellite
-    if (layerRef.current) map.removeLayer(layerRef.current)
-    if (labelLayerRef.current) {
-      map.removeLayer(labelLayerRef.current)
-      labelLayerRef.current = null
-    }
-    layerRef.current = L.tileLayer(cfg.url, {
-      attribution: cfg.attribution,
-      maxZoom: cfg.maxZoom,
+    if (!map) return undefined
+    const base = LAYERS[mapType] || LAYERS.satellite
+    const useFallback = fallbackFor === mapType && base.fallback
+    const cfg = useFallback ? base.fallback : base
+    const layers = []
+    const baseLayer = makeTileLayer(cfg, {
+      onTooManyErrors: () => {
+        if (base.fallback && !useFallback) setFallbackFor(mapType)
+      },
     }).addTo(map)
-    if (cfg.labels) {
-      labelLayerRef.current = L.tileLayer(cfg.labels, { maxZoom: cfg.maxZoom }).addTo(map)
+    baseLayer.bringToBack()
+    layers.push(baseLayer)
+    if (base.labels) {
+      layers.push(
+        makeTileLayer({ url: base.labels, maxNativeZoom: 18 }, { pane: 'labels' }).addTo(map)
+      )
     }
-  }, [mapType])
+    return () => layers.forEach((l) => l.remove())
+  }, [map, mapType, fallbackFor])
 
   useEffect(() => {
     const el = containerRef.current
@@ -112,7 +210,6 @@ export default function LeafletMapView({
   }, [placingId])
 
   useEffect(() => {
-    const map = mapRef.current
     if (!map) return
     const seen = new Set()
     photos.forEach((p, index) => {
@@ -126,10 +223,10 @@ export default function LeafletMapView({
           draggable: true,
           title: p.title || p.name,
         }).addTo(map)
-        marker.on('click', () => onSelect?.(p.id))
+        marker.on('click', () => cbRef.current.onSelect?.(p.id))
         marker.on('dragend', (ev) => {
           const ll = ev.target.getLatLng()
-          onMove?.(p.id, ll.lat, ll.lng)
+          cbRef.current.onMove?.(p.id, ll.lat, ll.lng)
         })
         markersRef.current.set(p.id, marker)
       } else {
@@ -151,14 +248,20 @@ export default function LeafletMapView({
       if (b.north === b.south && b.east === b.west) map.setView([b.north, b.east], 16)
       else map.fitBounds([[b.south, b.west], [b.north, b.east]], { padding: [48, 48] })
     }
-  }, [photos, selectedIds, activeId, onSelect, onMove])
+  }, [map, photos, selectedIds, activeId])
 
+  // Centrado sobre la foto activa: solo cuando cambia la foto activa (no en cada
+  // edición de metadatos) y sin animación si queda lejos, para no pedir teselas
+  // de todo el trayecto.
   useEffect(() => {
-    const map = mapRef.current
     if (!map || !activeId) return
-    const p = photos.find((x) => x.id === activeId)
-    if (p && Number.isFinite(p.lat)) map.panTo([p.lat, p.lon])
-  }, [activeId, photos])
+    const p = photosRef.current.find((x) => x.id === activeId)
+    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return
+    const target = L.latLng(p.lat, p.lon)
+    if (map.getBounds().pad(-0.15).contains(target)) return
+    const far = !map.getBounds().pad(1).contains(target)
+    map.panTo(target, { animate: !far })
+  }, [map, activeId])
 
   return <div ref={containerRef} className="h-full w-full" />
 }

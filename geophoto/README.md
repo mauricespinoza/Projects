@@ -38,6 +38,10 @@ Vistas **Mapa / Satélite / Híbrido / Terreno**.
 - Con una **Google Maps JavaScript API key** (Ajustes) se usa Google Maps.
 - Sin key la app funciona igual con un mapa base libre: OpenStreetMap, Esri World Imagery
   y OpenTopoMap. Si Google Maps falla al cargar, cae automáticamente a este mapa.
+- El mapa base libre es robusto: las teselas que fallan se reintentan, al acercar más allá
+  del último nivel disponible se escalan las del último nivel (no queda en blanco), el mapa
+  se reajusta cuando cambia el tamaño del panel y, si un proveedor falla de forma
+  persistente, se cambia a una capa de respaldo (Esri → OSM, OpenTopoMap → Esri Topo).
 
 ### 3. Panel de filas y exportación a KML/KMZ
 
@@ -69,6 +73,21 @@ flecha, polígono, rectángulo, elipse, texto y desplazamiento.
   alineación y halo de legibilidad para los textos.
 - **Objetos**: lista de capas con orden, visibilidad y bloqueo.
 - Deshacer/rehacer, duplicar, mover con flechas, multiselección y marco de selección.
+
+#### Pestaña «Imagen»: ajustes de la foto
+
+Ajustes no destructivos de la foto base, con deshacer/rehacer e histograma en vivo:
+
+- **Luz**: exposición (±2 EV), brillo, contraste, luces, sombras, blancos y negros.
+- **Color**: saturación, vivacidad (protege los colores ya saturados), temperatura y matiz.
+- **Detalle**: claridad (contraste local), nitidez y viñeta.
+- **Auto** (niveles, exposición y balance de blancos), preajustes para terreno
+  (*Afloramiento*, *Quitar bruma*, *Rescatar sombras*, *Blanco y negro*) y botón
+  **Original** (mantener pulsado) para comparar.
+
+El procesado corre en un Web Worker: mientras se mueve un deslizador se muestra una vista
+previa reducida y, en reposo, el render a resolución completa. Los ajustes se guardan con
+las anotaciones y se aplican en todas las exportaciones y en la versión anotada para KML/KMZ.
 
 #### Rótulos de rumbo (rosa de los vientos)
 
