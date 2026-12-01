@@ -148,7 +148,7 @@ export function blobToDataUrl(blob) {
 
 /**
  * Convierte un archivo/blob en un registro completo de foto.
- * `origin` describe la procedencia ('upload' | 'google-photos' | 'url').
+ * `origin` describe la procedencia ('upload' | 'url' | 'linked').
  */
 /**
  * Completa con `fallback` (p. ej. el sidecar JSON de Google Takeout) solo los
@@ -191,7 +191,7 @@ export async function ingestBlob(
     addedAt: new Date().toISOString(),
     ...merged,
     manualLocation: false,
-    title: '',
+    title: fallback?.title || '',
     description: fallback?.description || '',
     annotations: null, // documento del editor vectorial
     hasAnnotatedRender: false,
@@ -199,10 +199,34 @@ export async function ingestBlob(
   return { meta, fullBlob: blob, thumbBlob: thumb.blob }
 }
 
-/** Descarga una URL remota como blob (con proxy CORS opcional). */
+/** Aplica el proxy CORS: plantilla con {url} o prefijo simple. */
+export function withProxy(url, corsProxy) {
+  if (!corsProxy) return url
+  return corsProxy.includes('{url}')
+    ? corsProxy.replace('{url}', encodeURIComponent(url))
+    : `${corsProxy}${url}`
+}
+
+/**
+ * Descarga una URL remota como blob. Primero se intenta directo (muchos
+ * servidores, como lh3.googleusercontent.com, permiten CORS) y, si el navegador
+ * lo bloquea, a través del proxy CORS configurado.
+ */
 export async function fetchImageBlob(url, corsProxy = '') {
-  const target = corsProxy ? corsProxy.replace('{url}', encodeURIComponent(url)) : url
-  const res = await fetch(target, { mode: 'cors' })
+  let res
+  try {
+    res = await fetch(url, { mode: 'cors' })
+  } catch (err) {
+    if (!corsProxy) {
+      throw new Error(
+        `El servidor no permite descargar la imagen desde el navegador (CORS). Configura un proxy CORS en Ajustes.`
+      )
+    }
+    res = await fetch(withProxy(url, corsProxy), { mode: 'cors' })
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(`HTTP ${res.status}: la imagen requiere iniciar sesión o no es pública (${url})`)
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status} al descargar ${url}`)
   const blob = await res.blob()
   if (!blob.type.startsWith('image/')) {

@@ -115,7 +115,8 @@ export default function LeafletMapView({
   const mapRef = useRef(null)
   const [map, setMap] = useState(null)
   const markersRef = useRef(new Map())
-  const fittedRef = useRef(false)
+  const fittedRef = useRef(0) // nº de fotos ubicadas ya encuadradas
+  const fitTimerRef = useRef(null)
   const [fallbackFor, setFallbackFor] = useState(null)
 
   // Los callbacks se leen desde refs: si fueran dependencias de los efectos, cada
@@ -174,7 +175,8 @@ export default function LeafletMapView({
       cancelAnimationFrame(raf)
       document.removeEventListener('visibilitychange', onVisible)
       markersRef.current.clear()
-      fittedRef.current = false
+      fittedRef.current = 0
+      clearTimeout(fitTimerRef.current)
       mapRef.current = null
       setMap(null)
       m.remove()
@@ -242,11 +244,20 @@ export default function LeafletMapView({
       }
     })
 
-    const b = boundsOf(photos.map((p) => ({ lat: p.lat, lon: p.lon })))
-    if (b && !fittedRef.current) {
-      fittedRef.current = true
-      if (b.north === b.south && b.east === b.west) map.setView([b.north, b.east], 16)
-      else map.fitBounds([[b.south, b.west], [b.north, b.east]], { padding: [48, 48] })
+    // Encuadre: al cargar y cada vez que una importación añade fotos ubicadas
+    // (con un pequeño retardo para no saltar con cada foto de un lote).
+    const located = seen.size
+    if (located > fittedRef.current) {
+      fittedRef.current = located
+      clearTimeout(fitTimerRef.current)
+      fitTimerRef.current = setTimeout(() => {
+        const b = boundsOf(photosRef.current.map((p) => ({ lat: p.lat, lon: p.lon })))
+        if (!b || mapRef.current !== map) return
+        if (b.north === b.south && b.east === b.west) map.setView([b.north, b.east], 16)
+        else map.fitBounds([[b.south, b.west], [b.north, b.east]], { padding: [48, 48], maxZoom: 17 })
+      }, 350)
+    } else if (located < fittedRef.current) {
+      fittedRef.current = located
     }
   }, [map, photos, selectedIds, activeId])
 

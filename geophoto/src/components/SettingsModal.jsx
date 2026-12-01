@@ -31,7 +31,7 @@ export default function SettingsModal({ open, settings, onClose, onSave, storage
         </div>
 
         <div>
-          <label className="label">Proxy CORS para Google Photos</label>
+          <label className="label">Proxy CORS (StraboSpot y URLs de imágenes)</label>
           <input
             className="input"
             placeholder="https://mi-proxy.workers.dev/?url={url}"
@@ -39,8 +39,22 @@ export default function SettingsModal({ open, settings, onClose, onSave, storage
             onChange={(e) => set({ corsProxy: e.target.value.trim() })}
           />
           <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-            Debe incluir <code>{'{url}'}</code>, que se reemplaza por la URL destino codificada. Se
-            usa tanto para leer el HTML del álbum como para descargar las imágenes.
+            Debe incluir <code>{'{url}'}</code>, que se reemplaza por la URL destino codificada. Solo
+            se usa cuando el servidor de la imagen no permite la descarga directa desde el navegador.
+          </p>
+        </div>
+
+        <div>
+          <label className="label">Plantilla de URL de imágenes de StraboSpot</label>
+          <input
+            className="input font-mono"
+            placeholder="https://strabospot.org/db/image/{id}"
+            value={draft.straboTemplate}
+            onChange={(e) => set({ straboTemplate: e.target.value.trim() })}
+          />
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+            Se usa cuando el archivo exportado (JSON/GeoJSON/CSV) trae el <i>id</i> de cada imagen en
+            vez de su URL. <code>{'{id}'}</code> se reemplaza por ese id.
           </p>
         </div>
 

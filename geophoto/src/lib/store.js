@@ -9,6 +9,7 @@ import {
   putPhotoMeta,
 } from './db'
 import { fetchImageBlob, ingestBlob } from './images'
+import { isLinkedFile, parseLinkedFile } from './linkedImport'
 import { extractImagesFromZip, isImageFile, isZipFile } from './zipImport'
 
 export function usePhotoLibrary() {
@@ -76,7 +77,7 @@ export function usePhotoLibrary() {
    * Devuelve { added, errors, sidecarGeo }.
    */
   const addFiles = useCallback(
-    async (fileList) => {
+    async (fileList, { corsProxy = '', template } = {}) => {
       const all = Array.from(fileList)
       const errors = []
       const added = []
@@ -95,9 +96,39 @@ export function usePhotoLibrary() {
         }
       }
 
+      // Archivos que referencian fotos (StraboSpot, GeoJSON, KML/KMZ, CSV/TXT).
+      let linkedFound = 0
+      for (const lf of all.filter((f) => !isZipFile(f) && isLinkedFile(f))) {
+        setProgress({ done: 0, total: 1, label: `Leyendo ${lf.name}…` })
+        try {
+          const items = await parseLinkedFile(lf, template ? { template } : {})
+          if (!items.length) errors.push(`${lf.name}: no se encontraron fotos referenciadas`)
+          linkedFound += items.length
+          items.forEach((it) =>
+            entries.push({
+              name: it.name,
+              origin: 'linked',
+              sourceUrl: it.url || null,
+              fallback: {
+                lat: it.lat,
+                lon: it.lon,
+                altitude: it.altitude,
+                takenAt: it.takenAt,
+                title: it.title,
+                description: it.description,
+                locationSource: 'linked',
+              },
+              getBlob: it.getBlob || (() => fetchImageBlob(it.url, corsProxy)),
+            })
+          )
+        } catch (err) {
+          errors.push(`${lf.name}: ${err.message}`)
+        }
+      }
+
       if (!entries.length) {
         setProgress(null)
-        return { added, errors, sidecarGeo: 0 }
+        return { added, errors, sidecarGeo: 0, linkedFound }
       }
 
       let sidecarGeo = 0
@@ -110,6 +141,7 @@ export function usePhotoLibrary() {
             name: entry.name,
             origin: entry.origin,
             fallback: entry.fallback,
+            sourceUrl: entry.sourceUrl || null,
           })
           if (meta.locationSource === 'takeout') sidecarGeo += 1
           added.push(meta)
@@ -118,12 +150,12 @@ export function usePhotoLibrary() {
         }
       }
       setProgress(null)
-      return { added, errors, sidecarGeo }
+      return { added, errors, sidecarGeo, linkedFound }
     },
     [addOne]
   )
 
-  /** Importa una lista de URLs remotas (Google Photos u otras). */
+  /** Importa una lista de URLs remotas. */
   const addUrls = useCallback(
     async (urls, { corsProxy = '', origin = 'url' } = {}) => {
       const errors = []

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Crosshair, Globe2, Layers, Map as MapIcon, Mountain, Satellite, X } from 'lucide-react'
+import { Crosshair, Globe2, Layers, Map as MapIcon, Mountain, Satellite, SlidersHorizontal, X } from 'lucide-react'
 import GoogleMapView from './GoogleMapView'
 import LeafletMapView from './LeafletMapView'
 
@@ -14,6 +14,7 @@ export default function MapPanel({
   photos,
   selectedIds,
   activeId,
+  activePhoto,
   apiKey,
   mapType,
   onMapType,
@@ -22,6 +23,7 @@ export default function MapPanel({
   onSelect,
   onMove,
   onPlace,
+  onAdjust,
 }) {
   const [mapError, setMapError] = useState(null)
   const useGoogle = !!apiKey && !mapError
@@ -31,6 +33,9 @@ export default function MapPanel({
   // dentro de su propio contexto de apilamiento: así nunca tapan los modales.
   return (
     <div className="relative isolate z-0 h-full w-full overflow-hidden">
+      {/* La vista del mapa va en su propio contexto de apilamiento (z-0): así los
+          paneles internos de Leaflet (z-index 400–700) no tapan los controles. */}
+      <div className="absolute inset-0 z-0">
       {useGoogle ? (
         <GoogleMapView
           apiKey={apiKey}
@@ -56,8 +61,9 @@ export default function MapPanel({
           onPlace={onPlace}
         />
       )}
+      </div>
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-2 p-2">
         <div className="pointer-events-auto flex overflow-hidden rounded-md border border-ink-500 bg-ink-800/95 shadow-lg backdrop-blur">
           {MAP_TYPES.map((t) => {
             const Icon = t.icon
@@ -91,14 +97,26 @@ export default function MapPanel({
         </div>
       </div>
 
+      {activePhoto && !placingId && (
+        <button
+          type="button"
+          className="btn btn-primary absolute left-2 top-12 z-10 max-w-[70%] shadow-lg"
+          onClick={() => onAdjust(activePhoto.id)}
+          title="Abrir el editor en la pestaña de ajustes de imagen"
+        >
+          <SlidersHorizontal size={13} className="shrink-0" />
+          <span className="truncate">Editar imagen · {activePhoto.title || activePhoto.name}</span>
+        </button>
+      )}
+
       {mapError && (
-        <div className="absolute inset-x-2 bottom-2 rounded-md border border-amber-600/60 bg-amber-950/90 px-3 py-2 text-xs text-amber-200">
+        <div className="absolute inset-x-2 bottom-2 z-10 rounded-md border border-amber-600/60 bg-amber-950/90 px-3 py-2 text-xs text-amber-200">
           Google Maps no cargó ({mapError}). Se está usando el mapa base libre.
         </div>
       )}
 
       {placingId && (
-        <div className="absolute inset-x-2 bottom-2 flex items-center justify-between gap-3 rounded-md border border-sky-500/60 bg-sky-950/90 px-3 py-2 text-xs text-sky-100">
+        <div className="absolute inset-x-2 bottom-2 z-10 flex items-center justify-between gap-3 rounded-md border border-sky-500/60 bg-sky-950/90 px-3 py-2 text-xs text-sky-100">
           <span className="flex items-center gap-2">
             <Crosshair size={14} />
             Haz clic en el mapa para asignar la ubicación de la foto.

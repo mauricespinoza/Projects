@@ -1,4 +1,4 @@
-import { Compass, Crosshair, PenTool } from 'lucide-react'
+import { Compass, Crosshair, PenTool, SlidersHorizontal } from 'lucide-react'
 import { formatBearing, toDMS } from '../lib/geo'
 
 function Row({ label, children }) {
@@ -10,11 +10,11 @@ function Row({ label, children }) {
   )
 }
 
-export default function DetailsPanel({ photo, thumbUrl, compassPoints, onUpdateMeta, onEdit, onPlace }) {
+export default function DetailsPanel({ photo, thumbUrl, compassPoints, onUpdateMeta, onEdit, onAdjust, onPlace }) {
   if (!photo) {
     return (
       <div className="card p-4 text-center text-[11px] text-slate-500">
-        Selecciona una foto de la tabla para ver y editar su información.
+        Selecciona una foto de la lista o del mapa para ver y editar su información.
       </div>
     )
   }
@@ -110,7 +110,9 @@ export default function DetailsPanel({ photo, thumbUrl, compassPoints, onUpdateM
                   ? 'Ubicación manual'
                   : photo.locationSource === 'takeout'
                     ? 'JSON de Google Takeout'
-                    : 'GPS del EXIF'}
+                    : photo.locationSource === 'linked'
+                      ? 'Archivo vinculado (StraboSpot/KML/CSV)'
+                      : 'GPS del EXIF'}
               </Row>
             </>
           )}
@@ -126,9 +128,12 @@ export default function DetailsPanel({ photo, thumbUrl, compassPoints, onUpdateM
           )}
         </div>
 
-        <div className="flex gap-2 pt-1">
-          <button type="button" className="btn btn-primary flex-1 justify-center" onClick={() => onEdit(photo.id)}>
-            <PenTool size={13} /> Editar
+        <div className="flex gap-1.5 pt-1">
+          <button type="button" className="btn btn-primary flex-1 justify-center" onClick={() => onAdjust(photo.id)}>
+            <SlidersHorizontal size={13} /> Imagen
+          </button>
+          <button type="button" className="btn flex-1 justify-center" onClick={() => onEdit(photo.id)}>
+            <PenTool size={13} /> Anotar
           </button>
           <button type="button" className="btn flex-1 justify-center" onClick={() => onPlace(photo.id)}>
             <Crosshair size={13} /> Ubicar

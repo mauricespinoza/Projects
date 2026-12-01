@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Camera, Loader2, Settings, Trash2, Upload, Waypoints } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Camera, Images, Loader2, Settings, Trash2, Upload, UploadCloud, Waypoints } from 'lucide-react'
 import ImportPanel from './components/ImportPanel'
 import MapPanel from './components/MapPanel'
-import PhotoTable from './components/PhotoTable'
+import PhotoList from './components/PhotoList'
+import PreviewPanel from './components/PreviewPanel'
+import SidePanel from './components/SidePanel'
 import DetailsPanel from './components/DetailsPanel'
 import SettingsModal from './components/SettingsModal'
 import KmlExportModal from './components/KmlExportModal'
@@ -10,17 +12,51 @@ import EditorModal from './components/editor/EditorModal'
 import { usePhotoLibrary } from './lib/store'
 import { loadSettings, saveSettings, storageEstimate } from './lib/db'
 
+// Disposición de paneles (plegado y reparto mapa/vista previa), por navegador.
+const LAYOUT_KEY = 'geophoto.layout'
+function loadLayout() {
+  const narrow = typeof window !== 'undefined' && window.innerWidth < 1024
+  const base = { listCollapsed: narrow, importCollapsed: narrow, split: 0.5 }
+  try {
+    return { ...base, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') }
+  } catch {
+    return base
+  }
+}
+
+function useMediaQuery(query) {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const on = () => setMatch(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [query])
+  return match
+}
+
 export default function App() {
   const lib = usePhotoLibrary()
   const [settings, setSettings] = useState(loadSettings)
   const [selectedIds, setSelectedIds] = useState([])
   const [activeId, setActiveId] = useState(null)
   const [placingId, setPlacingId] = useState(null)
-  const [editorId, setEditorId] = useState(null)
+  const [editor, setEditor] = useState(null) // { id, tab }
+  const [layout, setLayout] = useState(loadLayout)
+  const wide = useMediaQuery('(min-width: 1024px)')
+  const splitRef = useRef(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showKml, setShowKml] = useState(false)
   const [storage, setStorage] = useState(null)
   const [dropActive, setDropActive] = useState(false)
+
+  // Importación de archivos con las opciones de red actuales (proxy, plantilla).
+  const importFiles = useCallback(
+    (files) => lib.addFiles(files, { corsProxy: settings.corsProxy, template: settings.straboTemplate }),
+    [lib, settings.corsProxy, settings.straboTemplate]
+  )
+  const importFilesRef = useRef(importFiles)
+  importFilesRef.current = importFiles
 
   useEffect(() => {
     storageEstimate().then(setStorage)
@@ -49,7 +85,7 @@ export default function App() {
       e.preventDefault()
       depth = 0
       setDropActive(false)
-      if (e.dataTransfer.files?.length) lib.addFiles(e.dataTransfer.files)
+      if (e.dataTransfer.files?.length) importFilesRef.current(e.dataTransfer.files)
     }
     window.addEventListener('dragenter', onEnter)
     window.addEventListener('dragover', onOver)
@@ -63,6 +99,41 @@ export default function App() {
     }
   }, [lib])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout))
+    } catch {
+      /* almacenamiento no disponible: la disposición no se recuerda */
+    }
+  }, [layout])
+
+  const openEditor = useCallback((id, tab = 'style') => {
+    if (id) setEditor({ id, tab })
+  }, [])
+  const openAdjust = useCallback((id) => openEditor(id, 'image'), [openEditor])
+
+  // Arrastre del divisor entre el mapa y la vista previa.
+  const startSplit = useCallback(
+    (e) => {
+      e.preventDefault()
+      const box = splitRef.current?.getBoundingClientRect()
+      if (!box) return
+      const move = (ev) => {
+        const r = wide ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height
+        setLayout((l) => ({ ...l, split: Math.min(0.85, Math.max(0.15, r)) }))
+      }
+      const up = () => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        document.body.style.userSelect = ''
+      }
+      document.body.style.userSelect = 'none'
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+    },
+    [wide]
+  )
+
   const persistSettings = useCallback((next) => {
     setSettings(next)
     saveSettings(next)
@@ -73,8 +144,16 @@ export default function App() {
     [lib.photos, activeId]
   )
   const editorPhoto = useMemo(
-    () => lib.photos.find((p) => p.id === editorId) || null,
-    [lib.photos, editorId]
+    () => lib.photos.find((p) => p.id === editor?.id) || null,
+    [lib.photos, editor]
+  )
+  const activeIndex = activePhoto ? lib.photos.indexOf(activePhoto) : -1
+  const step = useCallback(
+    (d) => {
+      const next = lib.photos[activeIndex + d]
+      if (next) setActiveId(next.id)
+    },
+    [lib.photos, activeIndex]
   )
 
   const toggle = useCallback((id) => {
@@ -160,30 +239,64 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-80 shrink-0 flex-col gap-3 overflow-auto border-r border-ink-600 bg-ink-900 p-3 lg:flex">
-          <ImportPanel
-            onFiles={lib.addFiles}
-            onUrls={(urls, opts) => lib.addUrls(urls, { ...opts, corsProxy: settings.corsProxy })}
-            corsProxy={settings.corsProxy}
-            progress={lib.progress}
-            onOpenSettings={() => setShowSettings(true)}
-          />
-          <DetailsPanel
-            photo={activePhoto}
-            thumbUrl={activePhoto ? lib.thumbUrls[activePhoto.id] : null}
+        <SidePanel
+          title="Fotos"
+          icon={Images}
+          badge={lib.photos.length}
+          width="w-72"
+          collapsed={layout.listCollapsed}
+          onToggle={() => setLayout((l) => ({ ...l, listCollapsed: !l.listCollapsed }))}
+        >
+          <PhotoList
+            photos={lib.photos}
+            thumbUrls={lib.thumbUrls}
+            selectedIds={selectedIds}
+            activeId={activeId}
             compassPoints={settings.compassPoints}
-            onUpdateMeta={lib.updateMeta}
-            onEdit={setEditorId}
+            onToggle={toggle}
+            onToggleAll={toggleAll}
+            onActivate={setActiveId}
+            onEdit={openEditor}
+            onAdjust={openAdjust}
             onPlace={setPlacingId}
+            onDelete={handleDelete}
           />
-        </aside>
+        </SidePanel>
 
-        <main className="flex min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-[3] border-b border-ink-600">
+        <SidePanel
+          title="Importar y metadata"
+          icon={UploadCloud}
+          width="w-80"
+          collapsed={layout.importCollapsed}
+          onToggle={() => setLayout((l) => ({ ...l, importCollapsed: !l.importCollapsed }))}
+        >
+          <div className="flex flex-col gap-3 p-3">
+            <ImportPanel
+              onFiles={importFiles}
+              onUrls={(urls, opts) => lib.addUrls(urls, { ...opts, corsProxy: settings.corsProxy })}
+              corsProxy={settings.corsProxy}
+              progress={lib.progress}
+              onOpenSettings={() => setShowSettings(true)}
+            />
+            <DetailsPanel
+              photo={activePhoto}
+              thumbUrl={activePhoto ? lib.thumbUrls[activePhoto.id] : null}
+              compassPoints={settings.compassPoints}
+              onUpdateMeta={lib.updateMeta}
+              onEdit={openEditor}
+              onAdjust={openAdjust}
+              onPlace={setPlacingId}
+            />
+          </div>
+        </SidePanel>
+
+        <main ref={splitRef} className={`flex min-h-0 min-w-0 flex-1 ${wide ? 'flex-row' : 'flex-col'}`}>
+          <div className="min-h-0 min-w-0" style={{ flex: `${layout.split} 1 0` }}>
             <MapPanel
               photos={lib.photos}
               selectedIds={selectedIds}
               activeId={activeId}
+              activePhoto={activePhoto}
               apiKey={settings.googleMapsApiKey}
               mapType={settings.mapType}
               onMapType={(mapType) => persistSettings({ ...settings, mapType })}
@@ -192,22 +305,31 @@ export default function App() {
               onSelect={setActiveId}
               onMove={handleMove}
               onPlace={handlePlace}
+              onAdjust={openAdjust}
             />
           </div>
-          <div className="min-h-0 flex-[2]">
-            <PhotoTable
-              photos={lib.photos}
-              thumbUrls={lib.thumbUrls}
-              selectedIds={selectedIds}
-              activeId={activeId}
-              compassPoints={settings.compassPoints}
-              onToggle={toggle}
-              onToggleAll={toggleAll}
-              onActivate={setActiveId}
-              onEdit={setEditorId}
-              onPlace={setPlacingId}
-              onDelete={handleDelete}
-              onUpdateMeta={lib.updateMeta}
+          <div
+            role="separator"
+            aria-orientation={wide ? 'vertical' : 'horizontal'}
+            title="Arrastra para cambiar el tamaño · doble clic = mitad y mitad"
+            onPointerDown={startSplit}
+            onDoubleClick={() => setLayout((l) => ({ ...l, split: 0.5 }))}
+            className={`shrink-0 bg-ink-600 transition hover:bg-sky-600 ${
+              wide ? 'w-1.5 cursor-col-resize' : 'h-1.5 cursor-row-resize'
+            }`}
+          />
+          <div className="min-h-0 min-w-0" style={{ flex: `${1 - layout.split} 1 0` }}>
+            <PreviewPanel
+              photo={activePhoto}
+              index={activeIndex}
+              total={lib.photos.length}
+              thumbUrl={activePhoto ? lib.thumbUrls[activePhoto.id] : null}
+              getFull={lib.getFull}
+              getAnnotated={lib.getAnnotated}
+              onPrev={() => step(-1)}
+              onNext={() => step(1)}
+              onEdit={() => openEditor(activeId)}
+              onAdjust={() => openAdjust(activeId)}
             />
           </div>
         </main>
@@ -248,11 +370,12 @@ export default function App() {
         <EditorModal
           key={editorPhoto.id}
           photo={editorPhoto}
+          initialTab={editor.tab}
           settings={settings}
           getFull={lib.getFull}
           onSaveAnnotations={saveAnnotations}
           onSaveAnnotatedRender={lib.saveAnnotatedRender}
-          onClose={() => setEditorId(null)}
+          onClose={() => setEditor(null)}
         />
       )}
     </div>
