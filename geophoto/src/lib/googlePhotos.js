@@ -5,6 +5,8 @@
 // admite un proxy CORS configurable por el usuario (self-hosted o público) y, como
 // alternativa siempre disponible, pegar directamente las URLs de las imágenes.
 
+import { withProxy } from './images'
+
 const LH_RE = /https:\/\/lh\d\.googleusercontent\.com\/[A-Za-z0-9\-_/.]+(?:=[A-Za-z0-9\-_]+)?/g
 
 export function isGooglePhotosUrl(url) {
@@ -39,13 +41,7 @@ export function parseAlbumHtml(html) {
   return out
 }
 
-/** Construye la URL final a pedir, aplicando el proxy CORS si está configurado. */
-export function withProxy(url, corsProxy) {
-  if (!corsProxy) return url
-  return corsProxy.includes('{url}')
-    ? corsProxy.replace('{url}', encodeURIComponent(url))
-    : `${corsProxy}${url}`
-}
+export { withProxy }
 
 /**
  * Obtiene la lista de URLs de imágenes de un álbum compartido.

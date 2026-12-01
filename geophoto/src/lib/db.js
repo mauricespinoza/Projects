@@ -110,6 +110,8 @@ export const DEFAULT_SETTINGS = {
   compassPoints: 16,
   defaultFov: 65,
   corsProxy: '',
+  // URL de una imagen de StraboSpot a partir de su id (archivos JSON/CSV que solo traen ids).
+  straboTemplate: 'https://strabospot.org/db/image/{id}',
 }
 
 export function loadSettings() {

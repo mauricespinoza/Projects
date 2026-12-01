@@ -77,7 +77,7 @@ const TABS = [
   { id: 'export', label: 'Exportar', icon: Download },
 ]
 
-export default function EditorModal({ photo, settings, onClose, getFull, onSaveAnnotations, onSaveAnnotatedRender }) {
+export default function EditorModal({ photo, settings, initialTab = 'style', onClose, getFull, onSaveAnnotations, onSaveAnnotatedRender }) {
   const [imageUrl, setImageUrl] = useState(null)
   const [size, setSize] = useState({ width: photo.width || 1000, height: photo.height || 750 })
   const [loading, setLoading] = useState(true)
@@ -85,7 +85,7 @@ export default function EditorModal({ photo, settings, onClose, getFull, onSaveA
   const [tool, setTool] = useState('select')
   const [selection, setSelection] = useState([])
   const [activeNode, setActiveNode] = useState(null)
-  const [tab, setTab] = useState('style')
+  const [tab, setTab] = useState(initialTab)
   const [currentStyle, setCurrentStyle] = useState(() => photo.annotations?.lastStyle || defaultStyle())
   const [saving, setSaving] = useState(false)
   const dataUrlRef = useRef(null) // { key, url }

@@ -8,6 +8,18 @@ Google Earth (KML/KMZ) y editor vectorial de anotaciones con rótulos de rumbo.
 Todo corre en el navegador: las imágenes nunca salen del equipo (se guardan en IndexedDB)
 salvo que tú las exportes.
 
+## Disposición
+
+- **Izquierda, dos paneles colapsables**: *Fotos* (lista con selección múltiple, búsqueda,
+  filtros y acciones rápidas) e *Importar y metadata* (importación, miniatura y edición de
+  los datos de la foto activa). Plegados quedan como una franja estrecha; el estado se
+  recuerda en el navegador.
+- **Derecha, el área principal**: el **mapa** y la **vista previa** grande de la foto activa
+  (zoom con la rueda, navegación anterior/siguiente), separados por un divisor que se puede
+  arrastrar. En pantallas estrechas se apilan en vertical.
+- **Editar imagen** está a un clic desde el mapa, la vista previa, la lista y el panel de
+  metadata: abre el editor directamente en la pestaña de ajustes de imagen.
+
 ## Funcionalidades
 
 ### 1. Ingesta de fotos
@@ -27,6 +39,17 @@ salvo que tú las exportes.
   configurar un **proxy CORS** en Ajustes (`https://mi-proxy/?url={url}`). Las imágenes se
   piden con el sufijo `=d` para obtener el original con su EXIF.
 - **URLs sueltas**: pegar una lista de URLs de imágenes (una por línea).
+- **StraboSpot y otros archivos vinculados** (pestaña «StraboSpot / archivo», o soltando el
+  archivo en la ventana): archivos de texto que *referencian* fotos. Se descarga cada
+  imagen y, si no trae GPS en el EXIF, se ubica con las coordenadas del archivo.
+  - **GeoJSON/JSON** de StraboSpot: `properties.images` de cada spot. Si solo vienen los
+    *ids* de las imágenes, la URL se arma con la plantilla configurable en Ajustes
+    (por defecto `https://strabospot.org/db/image/{id}`). El nombre del spot y las notas
+    pasan al título y la descripción.
+  - **KMZ**: usa las imágenes empaquetadas dentro del archivo (no hace falta red).
+  - **KML**: las `<img src>` y los enlaces a imágenes del globo de cada placemark.
+  - **CSV/TSV/TXT**: cualquier celda con una URL (o una URL por línea) y columnas
+    `lat`/`lon` opcionales (también `latitude`, `longitud`, `x`/`y`…).
 
 Las fotos sin GPS se pueden ubicar a mano: botón «Ubicar» y clic en el mapa. Cualquier
 marcador se puede arrastrar para corregir su posición.
@@ -149,10 +172,19 @@ un sitio distinto para esta.
 
 ## Limitaciones conocidas
 
-- Google Photos no permite lectura directa desde el navegador (CORS); requiere proxy.
+- Google Photos no permite lectura directa desde el navegador (CORS); requiere proxy. La
+  lectura del álbum compartido depende del HTML de la página de Google (no es una API
+  oficial) y puede romperse si Google lo cambia; en álbumes grandes la página inicial puede
+  no incluir todas las fotos. Desde el 31 de marzo de 2025 Google retiró los permisos de la
+  Library API para leer la biblioteca y los álbumes compartidos; la alternativa oficial
+  (Picker API) exige OAuth y que el usuario elija las fotos en cada sesión, y sus
+  descargas requieren un token que lh3.googleusercontent.com no acepta desde el navegador
+  (haría falta un backend), además de no entregar la ubicación.
   Además, las imágenes servidas por Google Photos suelen venir sin GPS salvo que se pidan
   como original (`=d`) y el álbum lo permita. **Por eso la vía recomendada es descargar el
   álbum y soltar el `.zip`**, que conserva los originales y sus sidecar JSON.
+- Las imágenes de StraboSpot de proyectos privados requieren sesión iniciada; si el servidor
+  responde 401/403 o no permite CORS, usa el KMZ exportado (trae las fotos dentro) o un proxy.
 - El `.zip` se descomprime en memoria: archivos de varios GB pueden agotar la memoria de
   la pestaña. Para exports muy grandes, divídelos en varios `.zip`.
 - Los formatos HEIC/HEIF no se decodifican; conviértelos a JPEG antes de importarlos.
