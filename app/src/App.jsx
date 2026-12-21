@@ -17,6 +17,7 @@ import { notifyDueTasks } from './notifications.js'
 import { createCloudBackend, getSession } from './cloud.js'
 import { EisenhowerMatrix } from './components/EisenhowerMatrix.jsx'
 import { QuickNoteWidget } from './components/QuickNoteWidget.jsx'
+import { ClaudeInbox } from './components/ClaudeInbox.jsx'
 import { TaskModal } from './components/TaskModal.jsx'
 import { ProjectsTab } from './components/ProjectsTab.jsx'
 import { ProjectDetailPanel } from './components/ProjectDetailPanel.jsx'
@@ -355,6 +356,12 @@ export default function App() {
             {activeTab === 'tasks' && (
               <>
                 <QuickNoteWidget projects={projectOptions} dispatchAndPersist={dispatchAndPersist} aiConfig={state.meta.ai} />
+                <ClaudeInbox
+                  tasks={state.tasks}
+                  projects={projectOptions}
+                  handledIds={state.meta.inboxHandled}
+                  dispatchAndPersist={dispatchAndPersist}
+                />
                 <EisenhowerMatrix
                   tasks={state.tasks}
                   projects={projectOptions}

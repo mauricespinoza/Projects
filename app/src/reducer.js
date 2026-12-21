@@ -30,6 +30,14 @@ function updateTaskById(tasks, id, updater) {
   return tasks.map((t) => (t.id === id ? touch(updater(t)) : t))
 }
 
+// Lista acotada de ids atendidos de la bandeja: los más antiguos salen
+// primero (la rutina no reenvía ítems viejos indefinidamente).
+const INBOX_HANDLED_LIMIT = 1000
+function withHandled(current, ids) {
+  const merged = [...(current ?? []).filter((id) => !ids.includes(id)), ...ids]
+  return merged.slice(-INBOX_HANDLED_LIMIT)
+}
+
 function updateProjectById(projects, id, updater) {
   return projects.map((p) => (p.id === id ? touch(updater(p)) : p))
 }
@@ -269,6 +277,42 @@ export function appReducer(state, action) {
         tasks: [...state.tasks, ...newTasks],
       }
     }
+
+    // ---- Bandeja de Claude (claudeInbox.js) ----
+
+    // Acepta uno o varios ítems en una sola acción (una sola escritura):
+    // crea las tareas, agrega sus actividades a los proyectos si no existían
+    // (para que aparezcan como filas del Gantt) y los marca como atendidos.
+    case 'ACCEPT_INBOX_ITEMS': {
+      const entries = action.payload.items // [{ externalId, overrides }]
+      const newTasks = entries.map(({ overrides }) => ({ ...emptyTask(), ...overrides }))
+      let projects = state.projects
+      for (const task of newTasks) {
+        const activity = task.projectId ? task.activity?.trim() : null
+        if (!activity) continue
+        projects = updateProjectById(projects, task.projectId, (p) =>
+          p.activityOrder.includes(activity) ? p : { ...p, activityOrder: [...p.activityOrder, activity] },
+        )
+      }
+      return {
+        ...state,
+        tasks: [...state.tasks, ...newTasks],
+        projects,
+        meta: {
+          ...state.meta,
+          inboxHandled: withHandled(
+            state.meta.inboxHandled,
+            entries.map((e) => e.externalId),
+          ),
+        },
+      }
+    }
+
+    case 'DISMISS_INBOX_ITEMS':
+      return {
+        ...state,
+        meta: { ...state.meta, inboxHandled: withHandled(state.meta.inboxHandled, action.payload.ids) },
+      }
 
     // ---- Notas categorizadas (Idea/Dato/Hipótesis/GAP) — colección propia,
     //      projectId nullable (nota suelta, sin proyecto). ----
