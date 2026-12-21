@@ -129,6 +129,9 @@ export function defaultMeta() {
     tagColors: {},
     subtitle: DEFAULT_SUBTITLE,
     notificationsEnabled: false,
+    // Ids de la Bandeja de Claude ya aceptados o descartados (claudeInbox.js),
+    // para no volver a mostrarlos aunque la tarea se borre después.
+    inboxHandled: [],
     ai: {
       provider: 'gemini',
       ollamaUrl: 'http://localhost:11434',

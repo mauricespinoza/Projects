@@ -38,3 +38,42 @@ Tres proveedores, configurables desde el engranaje junto a "Sugerir con IA" en u
 - **Google Gemini** (default): gratis con key propia — créala en [aistudio.google.com/apikey](https://aistudio.google.com/apikey) y pégala en el engranaje. La key queda en tu storage personal; no compartas tu respaldo JSON con la key adentro.
 - **Ollama local**: gratis y privado; requiere [Ollama](https://ollama.com) corriendo con un modelo descargado (`ollama pull llama3.1`).
 - **Claude**: requiere API key de Anthropic (`VITE_ANTHROPIC_API_KEY` en desarrollo).
+
+## Bandeja de Claude (tareas desde la Revisión de prioridades)
+
+La rutina de Claude "Revisión de prioridades" (7:55, 11:55 y 17:55) deja las acciones que encuentra en tu correo, calendario y Teams en un archivo JSON dentro de un repositorio **privado** de GitHub (no en este repositorio, que es público). La app solo lee ese archivo y muestra lo nuevo sobre la matriz de Eisenhower; cada tarea entra a tus datos únicamente cuando presionas **Agregar**. La rutina nunca escribe en tus datos (localStorage ni Supabase).
+
+Configuración, una vez por dispositivo (pestaña Tareas → Bandeja de Claude → Configurar):
+
+1. Repositorio: `dueño/nombre` del repositorio privado (por ejemplo `mauricespinoza/gestor-academico-datos`).
+2. Archivo: `inbox.json` (por defecto).
+3. Clave: en GitHub → Settings → Developer settings → Fine-grained tokens, crea una con acceso solo a ese repositorio y permiso **Contents: Read-only**. Queda guardada solo en este dispositivo (localStorage), no en la nube ni en los respaldos.
+
+Formato del archivo (`schemaVersion: 1`):
+
+```json
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-22T10:55:00Z",
+  "items": [
+    {
+      "id": "rev-20261222-pauta-osvaldo",
+      "name": "Enviar pauta a Osvaldo",
+      "description": "",
+      "important": true,
+      "urgent": true,
+      "deadline": "2026-12-23",
+      "startDate": null,
+      "project": "Seminario de investigación",
+      "activity": "Evaluación",
+      "origin": "Correo de Osvaldo, 21 dic",
+      "addToCalendar": false,
+      "createdAt": "2026-12-22T10:55:00Z"
+    }
+  ]
+}
+```
+
+- `id` debe ser estable entre corridas: los ids ya aceptados o descartados no vuelven a aparecer (se guardan en `app:meta.inboxHandled`).
+- `project` se asocia por nombre (sin distinguir mayúsculas) a un proyecto activo; si no existe, la tarea entra suelta. `activity` crea la fila del Gantt dentro de ese proyecto si no existía.
+- Fechas en `YYYY-MM-DD`; una fecha mal formada se ignora y un ítem sin `id` o `name` se descarta.
